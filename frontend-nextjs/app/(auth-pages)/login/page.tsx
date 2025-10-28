@@ -39,7 +39,7 @@ export default async function Login({ searchParams }: LoginProps) {
 
     const email = formData.get("email") as string;
     const password = formData.get("password") as string;
-    const supabase = createClient();
+    const supabase = await createClient();
 
     // Try to sign in first
     const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -53,7 +53,7 @@ export default async function Login({ searchParams }: LoginProps) {
     }
 
     // If sign in fails, try to sign up
-    const origin = headers().get("origin");
+    const origin = (await headers()).get("origin");
     const { error: signUpError } = await supabase.auth.signUp({
       email,
       password,

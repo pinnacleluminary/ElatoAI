@@ -22,14 +22,13 @@ import { Metadata, Viewport } from "next";
 import NextTopLoader from "nextjs-toploader";
 import { GoogleAnalytics } from "@next/third-parties/google";
 import { Karla } from "next/font/google";
+import Script from "next/script";
 
 const karla = Karla({
 	subsets: ["latin"],
 	variable: "--font-karla",
 });
 
-
-import Script from "next/script";
 import { Navbar } from "./components/Nav/Navbar";
 import { getUserById } from "@/db/users";
 
@@ -308,9 +307,9 @@ export default async function RootLayout({
 }: {
     children: React.ReactNode;
 }) {
-    const supabase = createClient();
+    const supabase = await createClient();
 
-    const { stars } = await fetchGithubStars("akdeb/ElatoAI");
+    const { stars } = await fetchGithubStars("akdeb/ElatoAI").catch(() => ({ stars: null, error: null }));
 
     const {
         data: { user },
@@ -330,6 +329,20 @@ export default async function RootLayout({
         >
             <head>
                 <link rel="canonical" href="https://www.elatoai.com" />
+                {/* PixiJS v6 - Load from CDN to avoid Turbopack conflicts */}
+                <Script
+                    src="https://cdn.jsdelivr.net/npm/pixi.js@6.5.10/dist/browser/pixi.min.js"
+                    strategy="beforeInteractive"
+                />
+                {/* Live2D Cubism Runtime for avatars - Load both v2 and v4 for compatibility */}
+                <Script
+                    src="https://cdn.jsdelivr.net/gh/dylanNew/live2d/webgl/Live2D/lib/live2d.min.js"
+                    strategy="beforeInteractive"
+                />
+                <Script
+                    src="https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js"
+                    strategy="beforeInteractive"
+                />
                 <Script
                     id="product-schema"
                     type="application/ld+json"

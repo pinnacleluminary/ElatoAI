@@ -4,6 +4,7 @@ import {
     SheetClose,
     SheetContent,
     SheetTrigger,
+    SheetTitle,
 } from "@/components/ui/sheet";
 import Image from "next/image";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -148,6 +149,7 @@ const ModifyCharacterSheet: React.FC<ModifyCharacterSheetProps> = ({
                     style={{ maxWidth: "500px" }}
                     side="right"
                 >
+                    <SheetTitle className="sr-only">Modify Character</SheetTitle>
                     <div className="min-h-[100dvh] flex flex-col">
                         <div className="flex-1">
                             <ContentComponent />

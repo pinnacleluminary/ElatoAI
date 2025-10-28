@@ -30,6 +30,7 @@ export const CharacterShowcase = ({ allPersonalities }: CharacterShowcaseProps) 
       <div className="grid grid-cols-2 gap-4 md:gap-6 p-4">
         {allPersonalities.map((personality, index) => (
           <Card
+          key={personality.personality_id || personality.key || index}
           className={cn(
               "p-0 rounded-3xl cursor-pointer shadow-lg transition-all hover:scale-103 flex flex-col hover:border-primary/50",
           )}

@@ -4,7 +4,7 @@ import { createClient } from "@/utils/supabase/server";
 import Stripe from "stripe";
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "", {
-    apiVersion: "2024-10-28.acacia",
+    apiVersion: "2025-02-24.acacia",
 });
 
 // ... existing imports and stripe initialization ...
@@ -19,7 +19,7 @@ export async function POST(req: Request) {
 
     console.log("foobar", quantity, color, free_shipping);
 
-    const supabase = createClient();
+    const supabase = await createClient();
     const {
         data: { session },
     } = await supabase.auth.getSession();

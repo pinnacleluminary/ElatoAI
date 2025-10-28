@@ -6,6 +6,12 @@ import { v4 as uuidv4 } from "uuid";
 
 // UI components
 import BottomToolbar from "./components/BottomToolbar";
+import dynamic from "next/dynamic";
+
+const Live2DAvatarCanvas = dynamic(
+  () => import("./components/Live2DAvatarCanvas").then(mod => ({ default: mod.Live2DAvatarCanvas })),
+  { ssr: false }
+);
 
 // Types
 import { AgentConfig, SessionStatus } from "@/app/components/Realtime/types";
@@ -18,7 +24,7 @@ import { useHandleServerEvent } from "./hooks/useHandleServerEvent";
 // Utilities
 import { createRealtimeConnection } from "./lib/realtimeConnection";
 import { toast } from "@/components/ui/use-toast";
-import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet";
 import Transcript from "./components/Transcript";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { getPersonalityById } from "@/db/personalities";
@@ -73,6 +79,7 @@ function App({ personalityIdState, isDoctor, userId }: AppProps) {
   const [isPTTUserSpeaking, setIsPTTUserSpeaking] = useState<boolean>(false);
   const [isAudioPlaybackEnabled, setIsAudioPlaybackEnabled] =
     useState<boolean>(true);
+  const [currentAssistantText, setCurrentAssistantText] = useState<string>('');
 
   const sendClientEvent = (eventObj: any, eventNameSuffix = "") => {
     if (dcRef.current && dcRef.current.readyState === "open") {
@@ -140,8 +147,13 @@ function App({ personalityIdState, isDoctor, userId }: AppProps) {
 
       if (!audioElementRef.current) {
         audioElementRef.current = document.createElement("audio");
+        audioElementRef.current.autoplay = true;
       }
       audioElementRef.current.autoplay = isAudioPlaybackEnabled;
+      audioElementRef.current.addEventListener('loadedmetadata', () => {
+        console.log('🎵 Audio metadata loaded for Live2D');
+        audioElementRef.current?.play().catch(e => console.warn('Autoplay blocked:', e));
+      });
 
       const { pc, dc } = await createRealtimeConnection(
         EPHEMERAL_KEY,
@@ -360,6 +372,17 @@ function App({ personalityIdState, isDoctor, userId }: AppProps) {
     }
   }, [isAudioPlaybackEnabled]);
 
+  // Track current assistant message for Live2D expression control
+  useEffect(() => {
+    const latestAssistantMessage = [...transcriptItems]
+      .reverse()
+      .find(item => item.role === 'assistant');
+    
+    if (latestAssistantMessage?.title) {
+      setCurrentAssistantText(latestAssistantMessage.title);
+    }
+  }, [transcriptItems]);
+
   const handleSheetOpenChange = (open: boolean) => {
     setIsSheetOpen(open);
     
@@ -388,7 +411,20 @@ function App({ personalityIdState, isDoctor, userId }: AppProps) {
     className="h-[80vh] md:h-full p-0"
     style={{ maxWidth: isMobile ? "100%" : "50%" }}
   >
+    <SheetTitle className="sr-only">AI Conversation</SheetTitle>
     <div className="flex flex-col h-full">
+      {/* Live2D Avatar Section */}
+      {sessionStatus === "CONNECTED" && (
+        <div className="flex-shrink-0 bg-gradient-to-br from-purple-50 to-pink-50 border-b border-purple-100">
+          <Live2DAvatarCanvas
+            audioElement={audioElementRef.current}
+            isActive={sessionStatus === "CONNECTED" && isAudioPlaybackEnabled}
+            currentTranscript={currentAssistantText}
+            className="w-full h-64 md:h-80"
+          />
+        </div>
+      )}
+      
       <div className="flex-1 overflow-hidden">
         <Transcript
           userText={userText}
