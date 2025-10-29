@@ -59,11 +59,11 @@ export const EXPRESSION_KEYWORDS: { [expression: string]: string[] } = {
 };
 
 // Default Live2D model configuration
-// Using Shizuku model (downloaded from pixi-live2d-display test assets)
+// Using Shizuku model from jsdelivr CDN (pixi-live2d-display test assets)
 export const DEFAULT_MODEL_CONFIG: Live2DModelConfig = {
-  modelPath: '/live2d-models/default/model.json',
-  scale: 0.25,  // Adjust size (0.1 = small, 0.3 = large)
-  position: { x: 0, y: 0.1 },  // Position (normalized: -1 to 1)
+  modelPath: 'https://cdn.jsdelivr.net/gh/guansss/pixi-live2d-display/test/assets/shizuku/shizuku.model.json',
+  scale: 0.25,  // Not used anymore, auto-scales to fit canvas
+  position: { x: 0, y: 0 },  // Not used anymore, avatar is always centered
   expressions: [
     { name: 'neutral', file: 'f01' },     // Default expression
     { name: 'happy', file: 'f02' },       // Happy/smiling

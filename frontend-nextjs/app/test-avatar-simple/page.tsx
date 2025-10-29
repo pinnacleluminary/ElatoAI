@@ -96,7 +96,7 @@ export default function SimpleTestPage() {
         app.stage.interactive = false;
         appRef.current = app;
 
-        const model = await Live2DModel.from('/live2d-models/default/model.json');
+        const model = await Live2DModel.from('https://cdn.jsdelivr.net/gh/guansss/pixi-live2d-display/test/assets/shizuku/shizuku.model.json');
         model.scale.set(0.2);
         model.anchor.set(0.5, 0.5);
         model.position.set(app.screen.width / 2, app.screen.height / 2);

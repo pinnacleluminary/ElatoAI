@@ -25,6 +25,10 @@ import { useHandleServerEvent } from "./hooks/useHandleServerEvent";
 import { createRealtimeConnection } from "./lib/realtimeConnection";
 import { toast } from "@/components/ui/use-toast";
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import AvatarPreview from "../CreateCharacter/AvatarPreview";
 import Transcript from "./components/Transcript";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { getPersonalityById } from "@/db/personalities";
@@ -80,6 +84,12 @@ function App({ personalityIdState, isDoctor, userId }: AppProps) {
   const [isAudioPlaybackEnabled, setIsAudioPlaybackEnabled] =
     useState<boolean>(true);
   const [currentAssistantText, setCurrentAssistantText] = useState<string>('');
+  
+  // Avatar selection state
+  const [showAvatarSelection, setShowAvatarSelection] = useState<boolean>(false);
+  const [availableAvatars, setAvailableAvatars] = useState<any[]>([]);
+  const [loadingAvatars, setLoadingAvatars] = useState<boolean>(false);
+  const [isAvatarLoaded, setIsAvatarLoaded] = useState<boolean>(false);
 
   const sendClientEvent = (eventObj: any, eventNameSuffix = "") => {
     if (dcRef.current && dcRef.current.readyState === "open") {
@@ -112,10 +122,26 @@ function App({ personalityIdState, isDoctor, userId }: AppProps) {
   }, [selectedAgentName]);
 
   useEffect(() => {
+    // Reset avatar loaded state when connecting
     if (sessionStatus === "CONNECTED") {
-      updateSession(true);
+      setIsAvatarLoaded(false);
     }
   }, [sessionStatus]);
+
+  useEffect(() => {
+    // Start the chat when CONNECTED
+    if (sessionStatus === "CONNECTED") {
+      // If there's a live2d model, wait for it to load; otherwise start immediately
+      if (personality?.live2d_model_path) {
+        if (isAvatarLoaded) {
+          updateSession(true);
+        }
+      } else {
+        // No avatar, start chat immediately
+        updateSession(true);
+      }
+    }
+  }, [sessionStatus, isAvatarLoaded, personality?.live2d_model_path]);
 
   const fetchEphemeralKey = async (): Promise<string | null> => {
     logClientEvent({ url: "/session" }, "fetch_session_token_request");
@@ -269,9 +295,94 @@ function App({ personalityIdState, isDoctor, userId }: AppProps) {
     }
   };
 
+  const fetchAvatars = async () => {
+    setLoadingAvatars(true);
+    try {
+      const { data, error } = await supabase
+        .from('live2d_avatars')
+        .select('*')
+        .eq('is_active', true)
+        .order('created_at', { ascending: false });
+      
+      if (error) throw error;
+      setAvailableAvatars(data || []);
+    } catch (error) {
+      console.error('Error fetching avatars:', error);
+      toast({
+        title: "Error",
+        description: "Failed to load avatars",
+        variant: "destructive"
+      });
+    } finally {
+      setLoadingAvatars(false);
+    }
+  };
+
+  const handleAvatarSelect = async (avatar: any) => {
+    try {
+      console.log('Selecting avatar:', avatar.name);
+      console.log('Personality ID:', personality?.personality_id);
+      console.log('Model path:', avatar.model_path);
+
+      if (!personality?.personality_id) {
+        throw new Error('Personality ID not found');
+      }
+
+      // Update personality with selected avatar
+      const { data, error, status, statusText } = await supabase
+        .from('personalities')
+        .update({ live2d_model_path: avatar.model_path })
+        .eq('personality_id', personality.personality_id)
+        .select();
+      
+      console.log('Update result:', { data, error, status, statusText });
+
+      if (error) {
+        console.error('Database error:', error);
+        throw error;
+      }
+
+      // Update local state
+      setPersonality(prev => prev ? { ...prev, live2d_model_path: avatar.model_path } : null);
+      setShowAvatarSelection(false);
+      
+      toast({
+        title: "Avatar selected",
+        description: `Using ${avatar.name} avatar`,
+      });
+      
+      // Now connect
+      connectToRealtime();
+      setIsSheetOpen(true);
+    } catch (error: any) {
+      console.error('Error updating avatar:', error);
+      console.error('Error details:', JSON.stringify(error, null, 2));
+      toast({
+        title: "Error",
+        description: error?.message || "Failed to update avatar. The avatar will still work for this session.",
+        variant: "destructive"
+      });
+      
+      // Still update local state even if database update fails
+      setPersonality(prev => prev ? { ...prev, live2d_model_path: avatar.model_path } : null);
+      setShowAvatarSelection(false);
+      
+      // Connect anyway with local state
+      connectToRealtime();
+      setIsSheetOpen(true);
+    }
+  };
+
   const onToggleConnection = () => {
     // Only connect if we're disconnected
     if (sessionStatus === "DISCONNECTED") {
+      // Check if personality has a live2d_model_path
+      if (!personality?.live2d_model_path) {
+        // Show avatar selection dialog
+        fetchAvatars();
+        setShowAvatarSelection(true);
+        return;
+      }
       connectToRealtime();
       setIsSheetOpen(true);
     } else {
@@ -397,52 +508,113 @@ function App({ personalityIdState, isDoctor, userId }: AppProps) {
     return null;
   }
 
-  return   <Sheet open={isSheetOpen} onOpenChange={handleSheetOpenChange}>
-    <div className="inline-block">
-       <BottomToolbar
-        sessionStatus={sessionStatus}
-        onToggleConnection={onToggleConnection}
-        isDoctor={isDoctor}
-        personality={personality}
-      />
-    </div>
-  <SheetContent 
-    side={isMobile ? "bottom" : "right"} 
-    className="h-[80vh] md:h-full p-0"
-    style={{ maxWidth: isMobile ? "100%" : "50%" }}
-  >
-    <SheetTitle className="sr-only">AI Conversation</SheetTitle>
-    <div className="flex flex-col h-full">
-      {/* Live2D Avatar Section */}
-      {sessionStatus === "CONNECTED" && (
-        <div className="flex-shrink-0 bg-gradient-to-br from-purple-50 to-pink-50 border-b border-purple-100">
-          <Live2DAvatarCanvas
-            audioElement={audioElementRef.current}
-            isActive={sessionStatus === "CONNECTED" && isAudioPlaybackEnabled}
-            currentTranscript={currentAssistantText}
-            className="w-full h-64 md:h-80"
-          />
+  return (
+    <>
+      {/* Live2D Avatar - Fixed on Left Side (Full Screen) */}
+      {sessionStatus === "CONNECTED" && personality?.live2d_model_path && (
+        <div 
+          className="fixed top-0 left-0 z-40"
+          style={{ 
+            width: '400px',
+            height: '100vh'
+          }}
+        >
+          <div className="bg-gradient-to-br from-purple-50 to-pink-50 shadow-lg border-r border-purple-200 h-full overflow-hidden">
+            <Live2DAvatarCanvas
+              audioElement={audioElementRef.current}
+              isActive={sessionStatus === "CONNECTED" && isAudioPlaybackEnabled}
+              currentTranscript={currentAssistantText}
+              customModelPath={personality?.live2d_model_path || null}
+              className="w-full h-full"
+              onLoaded={() => setIsAvatarLoaded(true)}
+            />
+          </div>
         </div>
       )}
-      
-      <div className="flex-1 overflow-hidden">
-        <Transcript
-          userText={userText}
-          setUserText={setUserText}
-          onSendMessage={handleSendTextMessage}
-          canSend={
-            sessionStatus === "CONNECTED" &&
-            dcRef.current?.readyState === "open"
-          }
-          personality={personality}
-          userId={userId}
-          isDoctor={isDoctor}
-          supabase={supabase}
-        />
+
+      <Sheet open={isSheetOpen} onOpenChange={handleSheetOpenChange}>
+        <div className="inline-block">
+          <BottomToolbar
+            sessionStatus={sessionStatus}
+            onToggleConnection={onToggleConnection}
+            isDoctor={isDoctor}
+            personality={personality}
+          />
+        </div>
+        <SheetContent 
+          side={isMobile ? "bottom" : "right"} 
+          className="h-[80vh] md:h-full p-0"
+          style={{ 
+            maxWidth: isMobile ? "100%" : "50%",
+            marginLeft: !isMobile && sessionStatus === "CONNECTED" && personality?.live2d_model_path ? "400px" : "0"
+          }}
+        >
+          <SheetTitle className="sr-only">AI Conversation</SheetTitle>
+          <div className="flex flex-col h-full">
+            <div className="flex-1 overflow-hidden">
+              <Transcript
+                userText={userText}
+                setUserText={setUserText}
+                onSendMessage={handleSendTextMessage}
+                canSend={
+                  sessionStatus === "CONNECTED" &&
+                  dcRef.current?.readyState === "open"
+                }
+                personality={personality}
+                userId={userId}
+                isDoctor={isDoctor}
+                supabase={supabase}
+              />
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+{/* Avatar Selection Dialog */}
+<Dialog open={showAvatarSelection} onOpenChange={setShowAvatarSelection}>
+  <DialogContent className="max-w-4xl max-h-[80vh] overflow-y-auto">
+    <DialogHeader>
+      <DialogTitle>Select an Avatar</DialogTitle>
+      <DialogDescription>
+        Choose a Live2D avatar to represent your AI character in the conversation.
+      </DialogDescription>
+    </DialogHeader>
+    
+    {loadingAvatars ? (
+      <div className="flex items-center justify-center py-8">
+        <p>Loading avatars...</p>
       </div>
-    </div>
-  </SheetContent>
-</Sheet>
+    ) : (
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+        {availableAvatars.map((avatar) => (
+          <Card 
+            key={avatar.avatar_id} 
+            className="cursor-pointer hover:border-primary transition-colors overflow-hidden"
+            onClick={() => handleAvatarSelect(avatar)}
+          >
+            <div className="w-full bg-gray-100" style={{ height: '200px' }}>
+              <AvatarPreview
+                modelPath={avatar.model_path}
+                backgroundUrl={avatar.background_url}
+                backgroundType={avatar.background_type}
+                width={400}
+                height={200}
+              />
+            </div>
+            <CardHeader>
+              <CardTitle>{avatar.name}</CardTitle>
+              <CardDescription className="line-clamp-2">
+                {avatar.description}
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        ))}
+      </div>
+    )}
+  </DialogContent>
+</Dialog>
+    </>
+  );
 }
 
 export default App;

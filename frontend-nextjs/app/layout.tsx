@@ -351,7 +351,7 @@ export default async function RootLayout({
                     }}
                 />
             </head>
-            <body className="bg-background text-foreground flex flex-col min-h-screen bg-gray-50 font-karla">
+            <body className="bg-background text-foreground flex flex-col min-h-screen bg-gray-50 font-karla" suppressHydrationWarning>
                 <NextTopLoader showSpinner={false} color="#facc15" />
 
                 {/* <ThemeProvider

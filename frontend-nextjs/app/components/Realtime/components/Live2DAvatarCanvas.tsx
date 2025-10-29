@@ -21,7 +21,9 @@ interface Live2DAvatarCanvasProps {
   isActive: boolean;
   currentTranscript?: string;
   modelConfig?: Partial<Live2DModelConfig>;
+  customModelPath?: string | null;
   className?: string;
+  onLoaded?: () => void;
 }
 
 export function Live2DAvatarCanvas({
@@ -29,7 +31,9 @@ export function Live2DAvatarCanvas({
   isActive,
   currentTranscript = '',
   modelConfig,
+  customModelPath,
   className = '',
+  onLoaded,
 }: Live2DAvatarCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const appRef = useRef<any>(null);
@@ -71,10 +75,12 @@ export function Live2DAvatarCanvas({
     }
   }, [isSpeaking]);
 
-  // Merge provided config with defaults
+  // Merge provided config with defaults, use custom model path if provided
+  const finalModelPath = customModelPath || modelConfig?.modelPath || DEFAULT_MODEL_CONFIG.modelPath;
   const config: Live2DModelConfig = {
     ...DEFAULT_MODEL_CONFIG,
     ...modelConfig,
+    modelPath: finalModelPath,
   };
 
   // Wait for PixiJS to be loaded from CDN
@@ -152,15 +158,21 @@ export function Live2DAvatarCanvas({
 
     const initApp = async () => {
       try {
+        // Get container dimensions for responsive sizing
+        const container = canvasRef.current?.parentElement;
+        const width = container?.clientWidth || window.innerWidth || 320;
+        const height = container?.clientHeight || window.innerHeight || 800;
+
         const app = new PIXI.Application({
           view: canvasRef.current!,
           backgroundColor: 0x000000,
           backgroundAlpha: 0,
-          width: 320,
-          height: 320,
+          width,
+          height,
           antialias: true,
           autoDensity: true,
           resolution: window.devicePixelRatio || 1,
+          resizeTo: canvasRef.current?.parentElement || undefined,
         } as any);
         
         if (!app.renderer) {
@@ -179,12 +191,15 @@ export function Live2DAvatarCanvas({
             autoInteract: false,
           });
 
-          // Set up model
-          model.scale.set(config.scale);
+          // Set up model - center it in the canvas
+          // Calculate scale to fit the model in the canvas
+          const scale = Math.min(app.screen.width / model.width, app.screen.height / model.height) * 0.85;
+          model.scale.set(scale);
           model.anchor.set(0.5, 0.5);
+          // Center the model in the canvas
           model.position.set(
-            app.screen.width / 2 + config.position.x * app.screen.width,
-            app.screen.height / 2 + config.position.y * app.screen.height
+            app.screen.width / 2,
+            app.screen.height / 2
           );
 
           // Disable interactivity (v6 compatible)
@@ -195,12 +210,39 @@ export function Live2DAvatarCanvas({
           app.stage.addChild(model as any);
           modelRef.current = model;
 
+          // Log available parameters for debugging
+          const internalModel = (model as any).internalModel;
+          if (internalModel) {
+            console.log('📋 Available Live2D Parameters:');
+            console.log('Model type:', internalModel.version);
+            // Try to get parameter count and names
+            try {
+              const paramCount = internalModel.coreModel?.getParameterCount?.() || 0;
+              console.log(`Total parameters: ${paramCount}`);
+              
+              // Try to list all parameters (first 20)
+              for (let i = 0; i < Math.min(paramCount, 20); i++) {
+                const paramId = internalModel.coreModel?.getParameterId?.(i);
+                if (paramId) {
+                  console.log(`  [${i}] ${paramId}`);
+                }
+              }
+            } catch (e) {
+              console.log('Could not list parameters:', e);
+            }
+          }
+
           // Using Azure Speech SDK for lip-sync
           console.log('✅ Using Azure Speech SDK for lip-sync (real phoneme detection)');
 
           setIsLoading(false);
           console.log('Live2D model loaded successfully');
           console.log('Model ready for Azure viseme lip-sync');
+          
+          // Call onLoaded callback if provided
+          if (onLoaded) {
+            onLoaded();
+          }
         } catch (modelError) {
           console.error('Error loading Live2D model:', modelError);
           setError('Failed to load Live2D model. Please ensure model files are available.');
@@ -261,10 +303,31 @@ export function Live2DAvatarCanvas({
           return;
         }
 
-        const lipSyncIndex = coreModel.getParamIndex?.('PARAM_MOUTH_OPEN_Y');
+        // Try multiple parameter names for compatibility with different Live2D models
+        const mouthParamNames = [
+          'PARAM_MOUTH_OPEN_Y',
+          'ParamMouthOpenY',
+          'param_mouth_open_y',
+          'ParamMouthOpen',
+          'PARAM_MOUTH_OPEN',
+          'MOUTH_OPEN_Y',
+          'MouthOpenY',
+          'mouth_open_y',
+        ];
         
-        if (frameCount === 1) {
-          console.log(`🎯 Lip-sync setup: index=${lipSyncIndex}, initial mouth=${mouthOpenness}`);
+        let lipSyncIndex: number | undefined;
+        for (const paramName of mouthParamNames) {
+          lipSyncIndex = coreModel.getParamIndex?.(paramName);
+          if (lipSyncIndex !== undefined && lipSyncIndex >= 0) {
+            if (frameCount === 1) {
+              console.log(`✅ Found mouth parameter: ${paramName} at index ${lipSyncIndex}`);
+            }
+            break;
+          }
+        }
+        
+        if (frameCount === 1 && lipSyncIndex === undefined) {
+          console.warn('⚠️ Could not find any mouth parameter. Lip-sync will be disabled.');
         }
         
         if (lipSyncIndex !== undefined && lipSyncIndex >= 0) {
@@ -286,9 +349,7 @@ export function Live2DAvatarCanvas({
             console.log(`💬 Lip-sync: mouth=${smoothedMouth.toFixed(2)}, input=${mouthOpenness.toFixed(2)}, speaking=${isSpeaking}, viseme=${visemeName}`);
           }
         } else {
-          if (frameCount === 1) {
-            console.error(`❌ Mouth parameter not found! Index: ${lipSyncIndex}`);
-          }
+          // Silently skip if no mouth parameter - already warned at startup
         }
       } catch (error) {
         console.warn('Lip sync error:', error);

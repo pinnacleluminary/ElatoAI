@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { createClient } from "@/utils/supabase/client";
 import HomePageSubtitles from "./../HomePageSubtitles";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { PitchFactors } from "@/lib/utils";
 import { Slider } from "@/components/ui/slider";
 import VoiceCloneModal from "./VoiceCloneModal";
 import Image from "next/image";
+import AvatarPreview from "./AvatarPreview";
 
 interface SettingsDashboardProps {
   selectedUser: IUser;
@@ -41,13 +42,31 @@ const formSchema = z.object({
 
 type FormData = z.infer<typeof formSchema>;
 
+interface Live2DAvatar {
+  avatar_id: string;
+  name: string;
+  description: string;
+  model_path: string;
+  background_url: string | null;
+  background_type: 'static' | 'video';
+  welcome_text: string | null;
+  voice_provider: 'openai' | 'elevenlabs' | 'gemini';
+  voice_name: string | null;
+  voice_description: string | null;
+  atmosphere_config: any;
+  is_active: boolean;
+}
+
 const SettingsDashboard: React.FC<SettingsDashboardProps> = ({
   selectedUser,
 }) => {
   const supabase = createClient();
   const router = useRouter();
-  const [currentStep, setCurrentStep] = useState<'personality' | 'voice'>('personality');
+  const [currentStep, setCurrentStep] = useState<'avatar' | 'personality' | 'voice'>('avatar');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [availableAvatars, setAvailableAvatars] = useState<Live2DAvatar[]>([]);
+  const [selectedAvatar, setSelectedAvatar] = useState<Live2DAvatar | null>(null);
+  const [loadingAvatars, setLoadingAvatars] = useState(true);
 
   const [formData, setFormData] = useState({
     provider: 'openai' as ModelProvider,
@@ -56,6 +75,7 @@ const SettingsDashboard: React.FC<SettingsDashboardProps> = ({
     prompt: '',
     firstMessagePrompt: '',
     voice: '',
+    live2dModelPath: '',
     voiceCharacteristics: {
       features: '',
       emotion: 'neutral',
@@ -66,6 +86,28 @@ const SettingsDashboard: React.FC<SettingsDashboardProps> = ({
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({});
   const [formErrors, setFormErrors] = useState<Partial<Record<keyof FormData | 'features', string>>>({});
   const [previewingVoice, setPreviewingVoice] = useState<string | null>(null);
+
+  // Fetch available avatars
+  useEffect(() => {
+    const fetchAvatars = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('live2d_avatars')
+          .select('*')
+          .eq('is_active', true)
+          .order('created_at', { ascending: false });
+
+        if (error) throw error;
+        setAvailableAvatars(data || []);
+      } catch (error) {
+        console.error('Error fetching avatars:', error);
+      } finally {
+        setLoadingAvatars(false);
+      }
+    };
+
+    fetchAvatars();
+  }, [supabase]);
 
   const handleBlur = (field: keyof FormData | 'features') => {
     // Mark the field as touched
@@ -136,6 +178,23 @@ const SettingsDashboard: React.FC<SettingsDashboardProps> = ({
     });
   };
 
+  const handleAvatarSelect = (avatar: Live2DAvatar) => {
+    setSelectedAvatar(avatar);
+    setFormData(prev => ({
+      ...prev,
+      live2dModelPath: avatar.model_path,
+      title: avatar.name,
+      description: avatar.description || '',
+      firstMessagePrompt: avatar.welcome_text || '',
+      provider: avatar.voice_provider as ModelProvider,
+      voice: avatar.voice_name || '',
+      voiceCharacteristics: {
+        ...prev.voiceCharacteristics,
+        features: avatar.voice_description || ''
+      }
+    }));
+  };
+
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -178,7 +237,8 @@ const SettingsDashboard: React.FC<SettingsDashboardProps> = ({
         creator_id: selectedUser.user_id,
         short_description: formData.description,
         pitch_factor: formData.voiceCharacteristics.pitchFactor,
-        first_message_prompt: formData.firstMessagePrompt
+        first_message_prompt: formData.firstMessagePrompt,
+        live2d_model_path: formData.live2dModelPath || null
       });
 
       if (personality) {
@@ -267,7 +327,77 @@ const SettingsDashboard: React.FC<SettingsDashboardProps> = ({
       <Heading />
 
       <form onSubmit={handleSubmit} className="space-y-6 mt-8 w-full pr-1">
-        {currentStep === 'personality' ?
+        {currentStep === 'avatar' ? (
+          <div className="space-y-4">
+            <Label>Choose Your AI Avatar</Label>
+            <p className="text-sm text-gray-500 mb-4">
+              Select an avatar to start your conversation
+            </p>
+            
+            {loadingAvatars ? (
+              <p className="text-center py-8">Loading avatars...</p>
+            ) : availableAvatars.length === 0 ? (
+              <div className="text-center py-8 text-gray-500">
+                <p>No avatars available yet.</p>
+                <p className="text-sm mt-2">Create one in the admin panel to get started.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {availableAvatars.map((avatar) => (
+                  <div
+                    key={avatar.avatar_id}
+                    onClick={() => handleAvatarSelect(avatar)}
+                    className={`p-4 border-2 rounded-lg cursor-pointer transition-all hover:shadow-lg ${
+                      selectedAvatar?.avatar_id === avatar.avatar_id
+                        ? 'border-blue-500 bg-blue-50'
+                        : 'border-gray-200 hover:border-gray-300'
+                    }`}
+                  >
+                    {/* Avatar Preview */}
+                    <div className="mb-3 rounded-lg overflow-hidden bg-gray-100" style={{ height: '200px' }}>
+                      <AvatarPreview
+                        modelPath={avatar.model_path}
+                        backgroundUrl={avatar.background_url}
+                        backgroundType={avatar.background_type}
+                        width={300}
+                        height={200}
+                      />
+                    </div>
+                    
+                    {/* Avatar Info */}
+                    <div className="space-y-2">
+                      <h3 className="font-semibold text-lg">{avatar.name}</h3>
+                      <p className="text-sm text-gray-600">{avatar.description}</p>
+                      
+                      {/* Voice Info */}
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className={`px-2 py-1 rounded-full ${
+                          avatar.voice_provider === 'openai' 
+                            ? 'bg-emerald-100 text-emerald-700' 
+                            : avatar.voice_provider === 'elevenlabs'
+                            ? 'bg-purple-100 text-purple-700'
+                            : 'bg-orange-100 text-orange-700'
+                        }`}>
+                          {avatar.voice_provider.toUpperCase()}
+                        </span>
+                        {avatar.voice_name && (
+                          <span className="text-gray-600">• {avatar.voice_name}</span>
+                        )}
+                      </div>
+                      
+                      {/* Welcome Text Preview */}
+                      {avatar.welcome_text && (
+                        <p className="text-gray-500 italic text-xs mt-2">
+                          "{avatar.welcome_text.substring(0, 60)}..."
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : currentStep === 'personality' ?
           <div className="space-y-4">
             {/* Voice Picker */}
             <div className="space-y-4">
@@ -327,6 +457,51 @@ const SettingsDashboard: React.FC<SettingsDashboardProps> = ({
                   ))}
                 </div>
               </div>
+            </div>
+
+            {/* Live2D Model Selection */}
+            <div className="space-y-2">
+              <Label htmlFor="live2dModel">Live2D Avatar Model (Optional)</Label>
+              <p className="text-sm text-gray-500">
+                Choose a Live2D model to display as the character's avatar in chat.
+              </p>
+              <select
+                id="live2dModel"
+                value={formData.live2dModelPath}
+                onChange={(e) => setFormData(prev => ({ ...prev, live2dModelPath: e.target.value }))}
+                className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                disabled={loadingAvatars}
+              >
+                <option value="">None (No avatar)</option>
+                {loadingAvatars ? (
+                  <option value="">Loading avatars...</option>
+                ) : (
+                  availableAvatars.map((avatar) => (
+                    <option key={avatar.avatar_id} value={avatar.model_path}>
+                      {avatar.name} {avatar.description ? `- ${avatar.description}` : ''}
+                    </option>
+                  ))
+                )}
+              </select>
+              {formData.live2dModelPath && (
+                <p className="text-xs text-green-600">✅ Live2D avatar will be displayed in chat</p>
+              )}
+              
+              {/* Avatar Preview */}
+              {formData.live2dModelPath && (
+                <div className="mt-4 p-4 border border-gray-200 rounded-lg bg-gray-50">
+                  <Label className="text-sm font-semibold mb-2 block">Preview</Label>
+                  <div className="w-full bg-white rounded" style={{ height: '150px' }}>
+                    <AvatarPreview
+                      modelPath={formData.live2dModelPath}
+                      backgroundUrl={availableAvatars.find(a => a.model_path === formData.live2dModelPath)?.background_url || null}
+                      backgroundType={availableAvatars.find(a => a.model_path === formData.live2dModelPath)?.background_type || 'static'}
+                      width={300}
+                      height={150}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* ElevenLabs Alternative */}
@@ -528,7 +703,15 @@ const SettingsDashboard: React.FC<SettingsDashboardProps> = ({
           </div>
         }
 
-        {currentStep === 'personality' ? (
+        {currentStep === 'avatar' ? (
+          <Button
+            onClick={() => setCurrentStep('personality')}
+            disabled={!selectedAvatar}
+            className="ml-auto flex flex-row gap-2 items-center"
+          >
+            Continue <ArrowRight className="w-4 h-4" />
+          </Button>
+        ) : currentStep === 'personality' ? (
           <Button
             onClick={() => setCurrentStep('voice')}
             className="ml-auto flex flex-row gap-2 items-center"

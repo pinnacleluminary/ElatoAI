@@ -55,11 +55,11 @@ const Playground: React.FC<PlaygroundProps> = ({
                             {"Playground"}
                         </h1>
                         <div className="flex flex-col gap-8 items-center justify-center">
-                        <TranscriptProvider>
-      <EventProvider>
-        <App personalityIdState={personalityIdState} isDoctor={isDoctor} userId={currentUser.user_id} />
-      </EventProvider>
-    </TranscriptProvider>
+                            <TranscriptProvider>
+                                <EventProvider>
+                                    <App personalityIdState={personalityIdState} isDoctor={isDoctor} userId={currentUser.user_id} />
+                                </EventProvider>
+                            </TranscriptProvider>
                         </div>
                     </div>
                 </div>

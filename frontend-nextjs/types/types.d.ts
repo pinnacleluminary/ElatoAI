@@ -181,9 +181,28 @@ declare global {
         first_message_prompt: string;
         creator_id: string | null;
         pitch_factor: number;
+        live2d_model_path?: string | null;
     }
 
     type PersonalityFilter = "is_child_voice" | "is_doctor" | "is_story";
+
+    interface ILive2DAvatar {
+        avatar_id: string;
+        created_at: string;
+        updated_at: string;
+        name: string;
+        description: string | null;
+        model_path: string;
+        background_url: string | null;
+        background_type: 'static' | 'video';
+        welcome_text: string | null;
+        voice_provider: 'openai' | 'elevenlabs' | 'gemini';
+        voice_name: string | null;
+        voice_description: string | null;
+        atmosphere_config: any;
+        is_active: boolean;
+        creator_id: string | null;
+    }
 
     type Module = "math" | "science" | "spelling" | "general_trivia";
 
