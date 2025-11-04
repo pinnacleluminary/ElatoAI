@@ -105,6 +105,34 @@ export default function SimpleTestPage() {
         app.stage.addChild(model as any);
         modelRef.current = model;
 
+        try {
+          model.expression(undefined);
+          console.log('✅ Cleared expression to neutral');
+          
+          const coreModel = model.internalModel?.coreModel;
+          if (coreModel && coreModel.getParamIndex) {
+            const smileParams = ['PARAM_MOUTH_FORM', 'ParamMouthForm', 'PARAM_SMILE'];
+            for (const paramName of smileParams) {
+              const idx = coreModel.getParamIndex(paramName);
+              if (idx >= 0) {
+                coreModel.setParamFloat(idx, 0);
+                console.log(`✅ Reset ${paramName} to 0 (neutral)`);
+              }
+            }
+            
+            const blushParams = ['PARAM_CHEEK', 'ParamCheek', 'PARAM_BLUSH'];
+            for (const paramName of blushParams) {
+              const idx = coreModel.getParamIndex(paramName);
+              if (idx >= 0) {
+                coreModel.setParamFloat(idx, 0);
+                console.log(`✅ Reset ${paramName} to 0 (no blush)`);
+              }
+            }
+          }
+        } catch (e) {
+          console.warn('Could not set neutral expression:', e);
+        }
+
         setIsLoading(false);
         console.log('✅ Live2D model loaded for manual testing');
         

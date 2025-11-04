@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from 'react';
-import { useAzureLipSync } from '../hooks/useAzureLipSync';
+import { useAzureSpeechLipSync } from '../hooks/useAzureSpeechLipSync';
 import { 
   DEFAULT_MODEL_CONFIG, 
   detectExpression, 
@@ -43,10 +43,33 @@ export function Live2DAvatarCanvas({
   const currentExpressionRef = useRef<string>('neutral');
   const [Live2DModel, setLive2DModel] = useState<any>(null);
   const [PIXI, setPIXI] = useState<any>(null);
+  const [isModelReady, setIsModelReady] = useState(false);
 
-  // Azure Speech SDK lip-sync with real phoneme detection
-  const { mouthOpenness, isSpeaking, currentViseme } = useAzureLipSync(audioElement, isActive);
-  const visemeName = currentViseme.toString(); // Convert viseme ID to string for display
+  const { mouthOpenness, isSpeaking, currentViseme } = useAzureSpeechLipSync(
+    audioElement,
+    currentTranscript,
+    isActive
+  );
+  const visemeName = currentViseme.toString();
+
+  const mouthOpennessRef = useRef(mouthOpenness);
+  const isSpeakingRef = useRef(isSpeaking);
+  
+  useEffect(() => {
+    mouthOpennessRef.current = mouthOpenness;
+    isSpeakingRef.current = isSpeaking;
+  }, [mouthOpenness, isSpeaking]);
+
+  useEffect(() => {
+    console.log('🎙️ Lip-sync values:', {
+      mouthOpenness,
+      isSpeaking,
+      currentViseme,
+      audioElement: !!audioElement,
+      hasStream: !!audioElement?.srcObject,
+      isActive
+    });
+  }, [mouthOpenness, isSpeaking, audioElement, audioElement?.srcObject, isActive]);
 
   // Debug audio connection
   useEffect(() => {
@@ -210,6 +233,68 @@ export function Live2DAvatarCanvas({
           app.stage.addChild(model as any);
           modelRef.current = model;
 
+          // Set initial neutral expression and disable smiling/blushing
+          try {
+            if (model.internalModel) {
+              if (model.internalModel.motionManager) {
+                model.internalModel.motionManager.stopAllMotions();
+              }
+            }
+            
+            const coreModel = (model as any).internalModel?.coreModel;
+            if (coreModel && coreModel.getParamIndex) {
+              console.log('🎭 Resetting all expression parameters to neutral...');
+              
+              const smileParams = [
+                'PARAM_MOUTH_FORM', 'ParamMouthForm', 'PARAM_SMILE',
+                'PARAM_MOUTH_SMILE', 'MouthSmile', 'mouth_smile',
+                'PARAM_MOUTH_OPEN',
+              ];
+              for (const paramName of smileParams) {
+                const idx = coreModel.getParamIndex(paramName);
+                if (idx >= 0) {
+                  coreModel.setParamFloat(idx, 0);
+                  console.log(`✅ Reset ${paramName} (index ${idx}) to 0 (neutral)`);
+                }
+              }
+              
+              const blushParams = [
+                'PARAM_CHEEK', 'ParamCheek', 'PARAM_BLUSH',
+                'PARAM_FACE_RED', 'FaceRed', 'face_red',
+                'PARAM_CHEEK_R', 'PARAM_CHEEK_L',
+                'PARAM_FLUSH', 'ParamFlush', 'flush',
+                'PARAM_FACE_BLUSH', 'FaceBlush',
+                'PARAM_RED', 'ParamRed',
+                'PARAM_CHEEK_BLUSH', 'CheekBlush'
+              ];
+              for (const paramName of blushParams) {
+                const idx = coreModel.getParamIndex(paramName);
+                if (idx >= 0) {
+                  coreModel.setParamFloat(idx, -1);
+                  console.log(`✅ Reset ${paramName} (index ${idx}) to -1 (no blush)`);
+                }
+              }
+              
+              console.log('📋 Checking all parameters for expression-related ones:');
+              if (coreModel.getParamCount) {
+                const paramCount = coreModel.getParamCount();
+                for (let i = 0; i < paramCount; i++) {
+                  const id = coreModel.getParamID?.(i) || coreModel.getParamId?.(i);
+                  if (id && (id.toLowerCase().includes('mouth') || 
+                             id.toLowerCase().includes('smile') || 
+                             id.toLowerCase().includes('cheek') || 
+                             id.toLowerCase().includes('blush') ||
+                             id.toLowerCase().includes('face'))) {
+                    const value = coreModel.getParamFloat(i);
+                    console.log(`  [${i}] ${id} = ${value} (expression-related)`);
+                  }
+                }
+              }
+            }
+          } catch (e) {
+            console.warn('Could not set neutral expression:', e);
+          }
+
           // Log available parameters for debugging
           const internalModel = (model as any).internalModel;
           if (internalModel) {
@@ -233,9 +318,10 @@ export function Live2DAvatarCanvas({
           }
 
           // Using Azure Speech SDK for lip-sync
-          console.log('✅ Using Azure Speech SDK for lip-sync (real phoneme detection)');
+          console.log('✅ Using Azure Speech SDK for lip-sync (official viseme detection)');
 
           setIsLoading(false);
+          setIsModelReady(true);
           console.log('Live2D model loaded successfully');
           console.log('Model ready for Azure viseme lip-sync');
           
@@ -283,7 +369,18 @@ export function Live2DAvatarCanvas({
   useEffect(() => {
     const model = modelRef.current;
     const app = appRef.current;
-    if (!model || !app || !isActive) return;
+    
+    console.log('🔧 Lip-sync useEffect triggered:', {
+      hasModel: !!model,
+      hasApp: !!app,
+      isActive,
+      willSetupTicker: !!(model && app && isActive)
+    });
+    
+    if (!model || !app || !isActive) {
+      console.warn('⚠️ Skipping lip-sync setup:', { hasModel: !!model, hasApp: !!app, isActive });
+      return;
+    }
 
     console.log('🔧 Setting up lip-sync ticker...', { 
       hasModel: !!model, 
@@ -292,65 +389,74 @@ export function Live2DAvatarCanvas({
       currentMouth: mouthOpenness
     });
 
+    console.log('🔍 Model structure:', {
+      hasInternalModel: !!model.internalModel,
+      hasCoreModel: !!model.internalModel?.coreModel,
+      internalModelType: model.internalModel?.constructor?.name,
+      coreModelType: model.internalModel?.coreModel?.constructor?.name,
+    });
+
+    const coreModel = model.internalModel?.coreModel;
+    if (!coreModel) {
+      console.warn('⚠️ No coreModel available for lip-sync');
+      return;
+    }
+
+    console.log('🔍 CoreModel methods:', {
+      hasGetParamIndex: typeof coreModel.getParamIndex === 'function',
+      hasSetParamFloat: typeof coreModel.setParamFloat === 'function',
+      hasGetParamFloat: typeof coreModel.getParamFloat === 'function',
+      availableMethods: Object.getOwnPropertyNames(Object.getPrototypeOf(coreModel)).filter(m => !m.startsWith('_'))
+    });
+
+    const mouthParamNames = [
+      'PARAM_MOUTH_OPEN_Y',
+      'ParamMouthOpenY',
+      'param_mouth_open_y',
+      'ParamMouthOpen',
+      'PARAM_MOUTH_OPEN',
+      'MOUTH_OPEN_Y',
+      'MouthOpenY',
+      'mouth_open_y',
+    ];
+    
+    let lipSyncIndex: number | undefined;
+    for (const paramName of mouthParamNames) {
+      const idx = coreModel.getParamIndex?.(paramName);
+      console.log(`Testing ${paramName}: index = ${idx}`);
+      if (idx !== undefined && idx >= 0) {
+        lipSyncIndex = idx;
+        console.log(`✅ Found mouth parameter: ${paramName} at index ${lipSyncIndex}`);
+        break;
+      }
+    }
+
+    if (lipSyncIndex === undefined || lipSyncIndex < 0) {
+      console.warn('⚠️ Could not find any mouth parameter. Lip-sync will be disabled.');
+      console.warn('Available coreModel properties:', Object.keys(coreModel));
+      return;
+    }
+
+    let currentSmoothedMouth = 0;
+
     let frameCount = 0;
     const updateLipSync = (deltaTime: number) => {
       frameCount++;
       
       try {
-        const coreModel = model.internalModel?.coreModel;
-        if (!coreModel) {
-          if (frameCount % 60 === 0) console.warn('No coreModel available');
-          return;
-        }
-
-        // Try multiple parameter names for compatibility with different Live2D models
-        const mouthParamNames = [
-          'PARAM_MOUTH_OPEN_Y',
-          'ParamMouthOpenY',
-          'param_mouth_open_y',
-          'ParamMouthOpen',
-          'PARAM_MOUTH_OPEN',
-          'MOUTH_OPEN_Y',
-          'MouthOpenY',
-          'mouth_open_y',
-        ];
+        const targetMouth = mouthOpennessRef.current;
         
-        let lipSyncIndex: number | undefined;
-        for (const paramName of mouthParamNames) {
-          lipSyncIndex = coreModel.getParamIndex?.(paramName);
-          if (lipSyncIndex !== undefined && lipSyncIndex >= 0) {
-            if (frameCount === 1) {
-              console.log(`✅ Found mouth parameter: ${paramName} at index ${lipSyncIndex}`);
-            }
-            break;
-          }
+        const smoothing = 0.25; // Balanced response
+        currentSmoothedMouth = 
+          smoothing * targetMouth +
+          (1 - smoothing) * currentSmoothedMouth;
+        coreModel.setParamFloat(lipSyncIndex, currentSmoothedMouth);
+        
+        if (frameCount % 60 === 0) {
+          const actualValue = coreModel.getParamFloat(lipSyncIndex);
+          console.log(`💬 Lip-sync: target=${targetMouth.toFixed(2)}, smoothed=${currentSmoothedMouth.toFixed(2)}, actual=${actualValue?.toFixed(2)}, speaking=${isSpeakingRef.current}`);
         }
         
-        if (frameCount === 1 && lipSyncIndex === undefined) {
-          console.warn('⚠️ Could not find any mouth parameter. Lip-sync will be disabled.');
-        }
-        
-        if (lipSyncIndex !== undefined && lipSyncIndex >= 0) {
-          // Use mouthOpenness directly from hook
-          const targetMouth = mouthOpenness;
-          const currentMouth = coreModel.getParamFloat?.(lipSyncIndex) || 0;
-          
-          // Smooth interpolation
-          const smoothing = 0.15; // Fast response
-          const smoothedMouth = 
-            smoothing * targetMouth +
-            (1 - smoothing) * currentMouth;
-          
-          // Set the parameter by index
-          coreModel.setParamFloat?.(lipSyncIndex, smoothedMouth);
-          
-          // Debug log every second
-          if (frameCount % 60 === 0) {
-            console.log(`💬 Lip-sync: mouth=${smoothedMouth.toFixed(2)}, input=${mouthOpenness.toFixed(2)}, speaking=${isSpeaking}, viseme=${visemeName}`);
-          }
-        } else {
-          // Silently skip if no mouth parameter - already warned at startup
-        }
       } catch (error) {
         console.warn('Lip sync error:', error);
       }
@@ -366,9 +472,10 @@ export function Live2DAvatarCanvas({
         console.log('🛑 Lip-sync ticker removed');
       }
     };
-  }, [isActive, mouthOpenness, isSpeaking, visemeName]); // Re-run when mouth changes
+  }, [isActive, isModelReady]);
 
-  // Handle expression changes based on conversation
+  // Handle expression changes based on conversation (DISABLED - keep neutral)
+  /*
   useEffect(() => {
     const model = modelRef.current;
     if (!model || !currentTranscript) return;
@@ -403,8 +510,10 @@ export function Live2DAvatarCanvas({
       }
     }
   }, [currentTranscript]);
+  */
 
-  // Add head and body movements when speaking - on PixiJS ticker
+  // Add subtle head and body movements when speaking - on PixiJS ticker
+  /*
   useEffect(() => {
     const model = modelRef.current;
     const app = appRef.current;
@@ -420,7 +529,7 @@ export function Live2DAvatarCanvas({
 
       try {
         // Calculate movement based on speaking intensity (use mouth openness)
-        const movementIntensity = isSpeaking ? mouthOpenness * 25 : 1;
+        const movementIntensity = isSpeaking ? mouthOpennessRef.current * 25 : 1;
         
         // Get parameter indices once
         const angleXIdx = coreModel.getParamIndex('PARAM_ANGLE_X');
@@ -464,63 +573,64 @@ export function Live2DAvatarCanvas({
       }
     };
   }, [isActive, isSpeaking, mouthOpenness]);
+  */
 
-  // Add idle animations (breathing, blinking)
   useEffect(() => {
     const model = modelRef.current;
-    if (!model || !isActive) return;
+    if (!model) return;
 
-    let breathTime = 0;
-    let lastBlinkTime = Date.now();
-    let nextBlinkDelay = Math.random() * 
-      (ANIMATION_CONFIG.blinkInterval.max - ANIMATION_CONFIG.blinkInterval.min) + 
-      ANIMATION_CONFIG.blinkInterval.min;
+    console.log('🎭 Starting neutral expression maintenance loop');
+    let frameCount = 0;
 
-    const updateIdle = () => {
-      breathTime += 0.02;
-      const currentTime = Date.now();
+    const updateNeutral = () => {
+      frameCount++;
       const coreModel = model.internalModel?.coreModel;
       if (!coreModel || !coreModel.getParamIndex) return;
 
       try {
-        // Breathing animation
-        const breathIdx = coreModel.getParamIndex('PARAM_BREATH');
-        if (breathIdx >= 0) {
-          const breathValue = Math.sin(breathTime) * ANIMATION_CONFIG.idleBreathingIntensity;
-          coreModel.setParamFloat(breathIdx, breathValue);
+        const smileParams = ['PARAM_MOUTH_FORM', 'ParamMouthForm', 'PARAM_SMILE', 'PARAM_MOUTH_SMILE'];
+        for (const paramName of smileParams) {
+          const idx = coreModel.getParamIndex(paramName);
+          if (idx >= 0) {
+            coreModel.setParamFloat(idx, 0);
+          }
+        }
+        
+        const blushParams = [
+          'PARAM_CHEEK', 'ParamCheek', 'PARAM_BLUSH',
+          'PARAM_FACE_RED', 'FaceRed', 'face_red',
+          'PARAM_CHEEK_R', 'PARAM_CHEEK_L',
+          'PARAM_FLUSH', 'ParamFlush', 'flush',
+          'PARAM_FACE_BLUSH', 'FaceBlush',
+          'PARAM_RED', 'ParamRed',
+          'PARAM_CHEEK_BLUSH', 'CheekBlush'
+        ];
+        for (const paramName of blushParams) {
+          const idx = coreModel.getParamIndex(paramName);
+          if (idx >= 0) {
+            coreModel.setParamFloat(idx, -1);
+            if (frameCount === 1) {
+              console.log(`🔄 Continuously resetting ${paramName} (index ${idx}) to -1`);
+            }
+          }
         }
 
-        // Random blinking
-        if (currentTime - lastBlinkTime > nextBlinkDelay) {
-          const eyeLIdx = coreModel.getParamIndex('PARAM_EYE_L_OPEN');
-          const eyeRIdx = coreModel.getParamIndex('PARAM_EYE_R_OPEN');
-          
-          if (eyeLIdx >= 0) coreModel.setParamFloat(eyeLIdx, 0);
-          if (eyeRIdx >= 0) coreModel.setParamFloat(eyeRIdx, 0);
-          
-          setTimeout(() => {
-            const cm = model.internalModel?.coreModel;
-            if (cm && cm.getParamIndex && cm.setParamFloat) {
-              const eLIdx = cm.getParamIndex('PARAM_EYE_L_OPEN');
-              const eRIdx = cm.getParamIndex('PARAM_EYE_R_OPEN');
-              if (eLIdx >= 0) cm.setParamFloat(eLIdx, 1);
-              if (eRIdx >= 0) cm.setParamFloat(eRIdx, 1);
-            }
-          }, 150);
-          
-          lastBlinkTime = currentTime;
-          nextBlinkDelay = Math.random() * 
-            (ANIMATION_CONFIG.blinkInterval.max - ANIMATION_CONFIG.blinkInterval.min) + 
-            ANIMATION_CONFIG.blinkInterval.min;
+        if (frameCount % 20 === 0) {
+          console.log('🔄 Neutral loop active - blush disabled');
         }
+
       } catch (error) {
+        console.warn('Neutral maintenance error:', error);
       }
     };
 
-    const idleInterval = setInterval(updateIdle, 50);
+    const neutralInterval = setInterval(updateNeutral, 50);
 
-    return () => clearInterval(idleInterval);
-  }, [isActive]);
+    return () => {
+      console.log('🛑 Neutral expression maintenance loop stopped');
+      clearInterval(neutralInterval);
+    };
+  }, [isModelReady]);
 
   return (
     <div className={`relative ${className}`}>
